@@ -265,6 +265,7 @@ type HelperName =
 
 const originalNodeMap = new WeakMap<Node, Node>();
 const skipNodeSet = new WeakSet<Node>();
+const rewrittenReturnExitIdentifiersMap = new WeakMap<Node, Set<string>>();
 const breakIdentifierMap = new WeakMap<Node, Identifier>();
 const isHelperDefinitionSet = new WeakSet<Node>();
 const helperNameMap = new WeakMap<Identifier | MemberExpression, HelperName>();
@@ -2861,7 +2862,19 @@ export default function ({
 	}> = {
 		Function: skipNode,
 		ReturnStatement(path) {
-			if (!skipNodeSet.has(path.node) && this.exitIdentifier) {
+			const originalNode = originalNodeMap.get(path.node);
+			const canRewriteSkippedReturn = originalNode && types.isReturnStatement(originalNode);
+			if ((!skipNodeSet.has(path.node) || canRewriteSkippedReturn) && this.exitIdentifier) {
+				const originalReturnNode = canRewriteSkippedReturn ? originalNode : path.node;
+				let rewrittenReturnExitIdentifiers = rewrittenReturnExitIdentifiersMap.get(originalReturnNode);
+				if (rewrittenReturnExitIdentifiers && rewrittenReturnExitIdentifiers.has(this.exitIdentifier.name)) {
+					return;
+				}
+				if (!rewrittenReturnExitIdentifiers) {
+					rewrittenReturnExitIdentifiers = new Set();
+					rewrittenReturnExitIdentifiersMap.set(originalReturnNode, rewrittenReturnExitIdentifiers);
+				}
+				rewrittenReturnExitIdentifiers.add(this.exitIdentifier.name);
 				const minify = readConfigKey(this.pluginState.opts, "minify");
 				if (path.node.argument) {
 					if (minify && extractLooseBooleanValue(path.node.argument) === true) {
@@ -2869,7 +2882,7 @@ export default function ({
 						path.replaceWith(
 							returnStatement(
 								types.assignmentExpression("=", this.exitIdentifier, path.node.argument),
-								path.node
+								originalReturnNode
 							)
 						);
 					} else if (expressionNeverThrows(path.node.argument)) {
@@ -2878,7 +2891,7 @@ export default function ({
 							types.expressionStatement(
 								types.assignmentExpression("=", this.exitIdentifier, booleanLiteral(true, minify))
 							),
-							returnStatement(path.node.argument, path.node),
+							returnStatement(path.node.argument, originalReturnNode),
 						]);
 					} else {
 						// path might throw, evaluate it and assign to a temporary before assigning _exit
@@ -2890,7 +2903,7 @@ export default function ({
 							types.expressionStatement(
 								types.assignmentExpression("=", this.exitIdentifier, booleanLiteral(true, minify))
 							),
-							returnStatement(tempIdentifier, path.node),
+							returnStatement(tempIdentifier, originalReturnNode),
 						]);
 					}
 				} else {
@@ -2899,7 +2912,7 @@ export default function ({
 						types.expressionStatement(
 							types.assignmentExpression("=", this.exitIdentifier, booleanLiteral(true, minify))
 						),
-						returnStatement(undefined, path.node),
+						returnStatement(undefined, originalReturnNode),
 					]);
 				}
 			}
